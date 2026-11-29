@@ -3,7 +3,7 @@
  * Append-only journal. No existing sheet is overwritten.
  * Run setupFushimidou once in a spreadsheet-bound Apps Script.
  */
-const FS = {sheet:'伏見堂_r3_操作台帳', version:'2026.11.27-r3.1.1', maxPayload:40000};
+const FS = {sheet:'伏見堂_r3_操作台帳', version:'2026.11.29-r3.1.9', maxPayload:40000};
 const HEAD = ['サーバー日時','操作ID','操作','担当区分','対象ID','山ID','会場','山名','品目','数量','単位','金額(円)','状態','処理内容JSON'];
 
 function setupFushimidou() {
@@ -206,8 +206,9 @@ function write_(sh,p,role){
         if(p.expectedRemaining!==remaining)throw Error('残額が変更されました。再確認してください');
         d={id,status,remainingYen:remaining,completedAt:at};
       }else{
-        const allowed={'下見中':['落札','不落'],'落札':['落札','不落'],'不落':['落札','削除'],'完了':['落札','削除']};
-        if(!(allowed[lot.status]||[]).includes(status)||p.expectedStatus!==lot.status)throw Error('状態が変更されました。再取得してください');
+        const allowed={'下見中':['落札','不落'],'落札':['落札','不落'],'不落':['落札'],'完了':['落札']};
+        const canArchive=status==='削除'&&lot.status!=='削除';
+        if((!canArchive&&!(allowed[lot.status]||[]).includes(status))||p.expectedStatus!==lot.status)throw Error('状態が変更されました。再取得してください');
         if(status==='不落'&&liveCost_(s,id).length)throw Error('原価登録のある山は不落にできません');
         d={id,status};
         if(status==='落札'){
