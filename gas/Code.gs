@@ -67,7 +67,7 @@ function dispatch(p){
  const key=id(p.recordId),s=sheet('仕入データ',true),a=rows(s),i=a.findIndex(r=>str(r[13])===key);requireOk(i>=0,'Not found');if(!a[i][14]){audit(p.action,key,a[i]);s.getRange(i+2,15).setValue(new Date());}return {recordId:key};}
  case 'updateEstimateStatus':{
  const key=id(p.id),s=sheet('下見見積',false),a=rows(s),i=a.findIndex(r=>str(r[0])===key);requireOk(i>=0,'Not found');const r=a[i],old=str(r[5])||'見積済',next=p.status;
- const allowed={'見積済':['落札','不落'],'落札':['完了','不落'],'不落':['落札','削除'],'完了':['落札','削除']};
+ const allowed={'見積済':['落札','不落','削除'],'落札':['完了','不落','削除'],'不落':['落札','削除'],'完了':['落札','削除']};
  requireOk(old===next||(allowed[old]||[]).includes(next),'Invalid transition');
  const buy=next==='落札'?(p.buyPriceYen===undefined?Number(r[6]):p.buyPriceYen):Number(r[6]);
  if(next==='落札')requireOk(yen(buy),'Invalid buy price');
