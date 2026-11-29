@@ -1627,10 +1627,10 @@
             <button class="btn-mgr-archive" onclick="archiveEstimateLot(${safeArg})">🗑️ 一覧から削除(クローズ)</button>
           </div>
         `;
-      } else if (est.status === '不落') {
+      } else {
         managerControls = `
           <div class="manager-action-row">
-            <button class="btn-mgr-archive" onclick="archiveEstimateLot(${safeArg})">🗑️ 不落を一覧から削除(クローズ)</button>
+            <button class="btn-mgr-archive" onclick="archiveEstimateLot(${safeArg})">🗑️ 一覧から削除(クローズ)</button>
           </div>
         `;
       }
