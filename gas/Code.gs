@@ -3,7 +3,7 @@
  * Append-only journal. No existing sheet is overwritten.
  * Run setupFushimidou once in a spreadsheet-bound Apps Script.
  */
-const FS = {sheet:'伏見堂_r3_操作台帳', version:'2026.11.29-r3.1.9', maxPayload:40000};
+const FS = {sheet:'伏見堂_r3_操作台帳', version:'2026.12.24-r3.3.0', maxPayload:40000};
 const HEAD = ['サーバー日時','操作ID','操作','担当区分','対象ID','山ID','会場','山名','品目','数量','単位','金額(円)','状態','処理内容JSON'];
 
 function setupFushimidou() {
@@ -94,10 +94,11 @@ function load_(sh){
 function apply_(s,e){
   const d=e.data;
   switch(e.action){
-    case 'saveEstimate': s.est.set(d.id,d);break;
+    case 'saveEstimate': s.est.set(d.id,Object.assign({},d,{rev:e.operationId}));break;
     case 'saveCostRecord':s.cost.set(d.recordId,d);break;
     case 'deleteCostRecord':s.cost.set(d.recordId,Object.assign({},s.cost.get(d.recordId),{deleted:true,deletedAt:e.at}));break;
-    case 'updateEstimateStatus':s.est.set(d.id,Object.assign({},s.est.get(d.id),d));break;
+    case 'updateEstimateStatus':
+    case 'updateEstimate':s.est.set(d.id,Object.assign({},s.est.get(d.id),d,{rev:e.operationId}));break;
     case 'updateMaster':s.master=d.items;s.masterRevision=e.operationId;break;
     case 'rejected':break;
     default:throw Error('不明な台帳操作');
@@ -133,6 +134,19 @@ function subtotal_(rate,amount,unit){
   if(unit==='flat'&&amount!==1)throw Error('一式数量が不正です');
   return unit==='kg'?rate*(amount/1000):unit==='pcs'?rate*amount:rate;
 }
+function estimateFields_(p){
+  if(!Array.isArray(p.items)||!p.items.length||p.items.length>300)throw Error('見積内訳を確認してください');
+  const items=p.items.map(i=>{
+    const unit=i.unit,amount=num_(i.amount,'数量'),rate=num_(i.rate,'単価');
+    return {itemName:text_(i.itemName,'品目'),unit,amount,rate,subtotalThousand:subtotal_(rate,amount,unit)};
+  });
+  const totalEstYen=Math.round(items.reduce((a,i)=>a+i.subtotalThousand,0)*1000);
+  num_(totalEstYen,'見積総額',true);
+  if(totalEstYen!==p.totalEstYen)throw Error('見積総額が一致しません');
+  const limitRate=p.limitRate==null?null:num_(p.limitRate,'掛け率');
+  if(limitRate!==null&&limitRate>10)throw Error('掛け率が範囲外です');
+  return {auction:text_(p.auction,'会場'),lotName:text_(p.lotName,'山名'),totalEstYen,items,limitRate,limitYen:limitRate===null?null:Math.round(totalEstYen*limitRate)};
+}
 function liveCost_(s,lotId){return Array.from(s.cost.values()).filter(r=>!r.deleted&&r.lotId===lotId);}
 function canonical_(v){
   if(Array.isArray(v))return '['+v.map(canonical_).join(',')+']';
@@ -154,17 +168,17 @@ function write_(sh,p,role){
     case 'saveEstimate':{
       const id=id_(p.id);
       if(s.est.has(id))throw Error('見積IDが重複しています');
-      if(!Array.isArray(p.items)||!p.items.length||p.items.length>300)throw Error('見積内訳を確認してください');
-      const items=p.items.map(i=>{
-        const unit=i.unit,amount=num_(i.amount,'数量'),rate=num_(i.rate,'単価');
-        return {itemName:text_(i.itemName,'品目'),unit,amount,rate,subtotalThousand:subtotal_(rate,amount,unit)};
-      });
-      const totalEstYen=Math.round(items.reduce((a,i)=>a+i.subtotalThousand,0)*1000);
-      num_(totalEstYen,'見積総額',true);
-      if(totalEstYen!==p.totalEstYen)throw Error('見積総額が一致しません');
-      const limitRate=p.limitRate==null?null:num_(p.limitRate,'掛け率');
-      if(limitRate!==null&&limitRate>10)throw Error('掛け率が範囲外です');
-      d={id,date:at,auction:text_(p.auction,'会場'),lotName:text_(p.lotName,'山名'),totalEstYen,items,limitRate,limitYen:limitRate===null?null:Math.round(totalEstYen*limitRate),status:'下見中',buyPriceYen:0};
+      d=Object.assign({id,date:at},estimateFields_(p),{status:'下見中',buyPriceYen:0});
+      break;
+    }
+    case 'updateEstimate':{
+      // 下見見積の内容修正。原価登録が始まった山・完了/削除済みの山は不可
+      const id=id_(p.id),lot=s.est.get(id);
+      if(!lot)throw Error('山がありません');
+      if(!['下見中','落札','不落'].includes(lot.status))throw Error('完了・クローズ済みの山は修正できません');
+      if(liveCost_(s,id).length)throw Error('原価登録のある山は修正できません');
+      if(p.expectedRev!==(lot.rev||''))throw Error('見積が他で変更されました。一覧を再取得してください');
+      d=Object.assign({id},estimateFields_(p),{editedAt:at});
       break;
     }
     case 'saveCostRecord':{
