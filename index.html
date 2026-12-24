@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="伏見堂 原価符牒">
-  <meta name="app-version" content="2026.11.29-r3.1.11">
+  <meta name="app-version" content="2026.12.24-r3.2.0">
 
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
@@ -630,6 +630,7 @@
       <button class="btn-action-blue" onclick="shareEstimateText()">見積を共有</button>
       <button class="btn-save-row" id="btnSaveEstimate" onclick="saveEstimateToSheet()">見積を保存</button>
     </div>
+    <button class="btn-action-blue" style="padding:10px;" onclick="copyEstimateForMemo()">メモ用コピー（数字大きめ）</button>
     <button class="btn-next-only" style="padding:10px;" onclick="clearEstimateList()">積算を全クリアして次へ</button>
   </div>
 
@@ -639,7 +640,10 @@
       <span style="font-size:15px; color:#a1a1aa;">保存した見積</span>
       <button class="btn-header" onclick="fetchEstimatesList(true)">🔄 再読み込み</button>
     </div>
-    <button type="button" id="shareEstimatesButton" class="btn-action-blue" onclick="shareEstimatesList()" disabled>一覧を一括共有</button>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+      <button type="button" id="shareEstimatesButton" class="btn-action-blue" onclick="shareEstimatesList()" disabled>一覧を一括共有</button>
+      <button type="button" class="btn-action-blue" onclick="copyEstimatesListForMemo()">メモ用コピー</button>
+    </div>
     <div id="estimatesListContainer">読み込み中...</div>
   </div>
 </div>
@@ -706,7 +710,7 @@
       <button class="btn-close" onclick="closeMasterModal()">✕</button>
     </div>
     <div style="background:#0a0b0e; border:1px solid #3f3f46; border-radius:10px; padding:12px; margin-bottom:14px;">
-      <div class="setting-title">📊 スプレッドシート連携（v2026.11.29-r3.1.11）</div>
+      <div class="setting-title">📊 スプレッドシート連携（v2026.12.24-r3.2.0）</div>
       <div style="display:flex; gap:6px; align-items:center;">
         <input type="text" id="inputGasUrl" placeholder="GAS WebアプリURL" style="flex:1; background:#181920; border:1px solid #52525b; color:#38bdf8; padding:8px; border-radius:6px; font-size:15px;">
         <button class="btn-header" style="background:#0284c7; border-color:#38bdf8; color:#fff;" onclick="connectAndPullMaster()">手動再取得</button>
@@ -733,7 +737,7 @@
 
 <script>
   // --- バージョン文字列ベースのPWA自動更新判定 ---
-  const APP_VERSION = "2026.11.29-r3.1.11";
+  const APP_VERSION = "2026.12.24-r3.2.0";
 
   (function checkPwaUpdate() {
     if(localStorage.getItem('fushimidou_pending_r3')) return;
@@ -1377,7 +1381,7 @@
             list.innerHTML = '<div style="color:#71717a; text-align:center;">まだ登録された品目はありません</div>';
             return;
           }
-          [...currentLotRecords].reverse().forEach(r => {
+          currentLotRecords.forEach(r => { // 登録順（新しいものが下）
             const qtyLabel = (r.unitType === '一式') ? '一式' : `${r.amount}${r.unitType==='kg'?'g':r.unitType}`;
             const itemDiv = document.createElement('div');
             itemDiv.className = 'progress-record-item';
@@ -1539,27 +1543,76 @@
     }
   }
 
-  function buildEstimateShareText() {
-    const venue = getActiveEstVenueName();
-    const lot = document.getElementById('estLotName').value.trim() || '未設定山';
-    const nowStr = new Date().toLocaleString('ja-JP');
-    let totalThousand = estimateItems.reduce((acc, i) => acc + i.subtotalThousand, 0);
+  // 共有・メモ用の行データ。big=true の行はメモ用コピーで大きく表示
+  const shareYen = value => value != null && Number.isFinite(Number(value))
+    ? Number(value).toLocaleString('ja-JP') + '円' : '未記録';
 
-    let text = `【下見見積】${lot}\n`;
-    text += `会場: ${venue}\n日時: ${nowStr}\n`;
-    text += `----------------------------\n`;
-    estimateItems.forEach(i => {
-      text += `・${i.itemName}: ${formatEstimateItemAmount(i)} (${i.subtotalThousand.toFixed(1)}千円)\n`;
-    });
-    text += `----------------------------\n`;
-    text += `合計点数: ${estimateItems.length}品\n`;
-    text += `見積総額: ${totalThousand.toFixed(1)} 千円 (${Math.round(totalThousand * 1000).toLocaleString()} 円)\n`;
-
-    if (currentEstLimitRate !== null) {
-      let limitThousand = totalThousand * currentEstLimitRate;
-      text += `入札上限(${Math.round(currentEstLimitRate * 100)}%目安): ${limitThousand.toFixed(1)} 千円 (${Math.round(limitThousand * 1000).toLocaleString()} 円)\n`;
+  function estimateBlockLines(est) {
+    const lines = [{text: `${est.lotName}${est.status ? '（' + est.status + '）' : ''}`, bold: true},
+      {text: `会場：${est.auction}`}];
+    if (est.date) lines.push({text: `日時：${est.date}`});
+    for (const item of est.items || []) {
+      lines.push({text: `・${item.itemName}`});
+      lines.push({text: `　${formatEstimateItemAmount(item)}　${shareYen(item.subtotalThousand == null ? null : Math.round(item.subtotalThousand * 1000))}`, big: true});
     }
-    return text;
+    if (est.limitYen != null) lines.push({text: '入札上限：' + shareYen(est.limitYen)});
+    if (est.buyPriceYen > 0) lines.push({text: '落札額：' + shareYen(est.buyPriceYen)});
+    lines.push({text: '見積額：' + shareYen(est.totalEstYen), big: true});
+    return lines;
+  }
+
+  function currentEstimateLines() {
+    const total = estimateItems.reduce((acc, i) => acc + i.subtotalThousand, 0);
+    return [{text: '【下見見積】', bold: true}].concat(estimateBlockLines({
+      lotName: document.getElementById('estLotName').value.trim() || '未設定山',
+      auction: getActiveEstVenueName(),
+      date: new Date().toLocaleString('ja-JP'),
+      items: estimateItems,
+      limitYen: currentEstLimitRate === null ? null : Math.round(total * 1000 * currentEstLimitRate),
+      totalEstYen: Math.round(total * 1000)
+    }));
+  }
+
+  function estimatesListLines() {
+    let lines = [{text: `【伏見堂 見積一覧】全${loadedEstimates.length}件`, bold: true}];
+    for (const est of loadedEstimates) lines = lines.concat([{text: ''}], estimateBlockLines(est));
+    return lines;
+  }
+
+  const linesToText = lines => lines.map(l => l.text).join('\n');
+  function linesToHtml(lines) {
+    return lines.map(l => {
+      if (!l.text) return '<div><br></div>';
+      const t = escapeHtml(l.text);
+      if (l.big) return `<div><span style="font-size:22px; font-weight:bold;">${t}</span></div>`;
+      return l.bold ? `<div><b>${t}</b></div>` : `<div>${t}</div>`;
+    }).join('');
+  }
+
+  function buildEstimateShareText() { return linesToText(currentEstimateLines()); }
+
+  // メモに貼ると数字が大きく出る書式付きコピー（iPhoneのメモ側の解釈に依存）
+  function copyRichLines(lines) {
+    const text = linesToText(lines), html = linesToHtml(lines);
+    const plain = () => navigator.clipboard.writeText(text)
+      .then(() => showToast('文字のみコピーしました'))
+      .catch(() => window.prompt('本文を選択してコピーしてください', text));
+    if (window.ClipboardItem && navigator.clipboard?.write) {
+      navigator.clipboard.write([new ClipboardItem({
+        'text/html': new Blob([html], {type: 'text/html'}),
+        'text/plain': new Blob([text], {type: 'text/plain'})
+      })]).then(() => showToast('コピーしました。メモに貼り付けてください')).catch(plain);
+    } else plain();
+  }
+
+  function copyEstimateForMemo() {
+    if (estimateItems.length === 0) { alert('品目が登録されていません'); return; }
+    copyRichLines(currentEstimateLines());
+  }
+
+  function copyEstimatesListForMemo() {
+    if (!loadedEstimates.length) return;
+    copyRichLines(estimatesListLines());
   }
 
   async function shareText(title, text) {
@@ -1586,19 +1639,7 @@
 
   function shareEstimatesList() {
     if (!loadedEstimates.length) return;
-    const yen = value => value != null && Number.isFinite(Number(value))
-      ? Number(value).toLocaleString('ja-JP') + '円' : '未記録';
-    const lines = [`【伏見堂 見積一覧】全${loadedEstimates.length}件`];
-    for (const [index, est] of loadedEstimates.entries()) {
-      lines.push('', `${index + 1}. ${est.lotName}（${est.status}）`,
-        `会場：${est.auction}　見積額：${yen(est.totalEstYen)}`);
-      if (est.limitYen != null) lines.push('入札上限：' + yen(est.limitYen));
-      if (est.buyPriceYen > 0) lines.push('落札額：' + yen(est.buyPriceYen));
-      for (const item of est.items || []) {
-        lines.push(`・${item.itemName}　${formatEstimateItemAmount(item)}　${yen(item.subtotalThousand == null ? null : Math.round(item.subtotalThousand * 1000))}`);
-      }
-    }
-    return shareText('伏見堂 見積一覧', lines.join('\n'));
+    return shareText('伏見堂 見積一覧', linesToText(estimatesListLines()));
   }
 
   let isSavingEstimate = false;
@@ -1631,7 +1672,7 @@
       .then(res => {
         if(request!==estimatesRequest)return;
         if (res.status === 'success' && Array.isArray(res.estimates)) {
-          loadedEstimates = res.estimates.filter(e => e.status !== '削除').reverse();
+          loadedEstimates = res.estimates.filter(e => e.status !== '削除'); // 古い順（新しい山が下）
           renderEstimatesCards();
           if (loadedEstimates.length) {
             $('shareEstimatesButton').disabled = false;
@@ -1750,7 +1791,7 @@
             return;
           }
           container.innerHTML = '';
-          wonLots.reverse().forEach(lot => {
+          wonLots.forEach(lot => {
             const div = document.createElement('div');
             div.className = 'estimate-card';
             div.style.cursor = 'pointer';
